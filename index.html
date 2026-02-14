@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Opposite Day Platformer</title>
+    <style>
+        :root {
+            --bg: #000000;
+            --wall: #ffffff;
+            --danger: #ff0000;
+            --success: #00ff00;
+            --primary: #38bdf8;
+            --text: #ffffff;
+        }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            overflow: hidden;
+        }
+        body {
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: 'Courier New', Courier, monospace;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            background: #111;
+            border: 4px solid #333;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+        }
+        canvas {
+            display: block;
+            image-rendering: pixelated;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 1rem;
+        }
+        #instruction-text {
+            font-size: 2rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 2px 2px 0px #000;
+            margin-bottom: 0.5rem;
+            text-align: center;
+        }
+        #level-text {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 1.2rem;
+            color: #666;
+        }
+        #timer-container {
+            width: 300px;
+            height: 20px;
+            background: #222;
+            border: 2px solid white;
+        }
+        #timer-bar {
+            width: 100%;
+            height: 100%;
+            background: white;
+            transition: width 0.1s linear;
+        }
+        .screen {
+            position: absolute;
+            inset: 0;
+            background: black;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            pointer-events: auto;
+        }
+        .screen.active {
+            display: flex;
+        }
+        .btn {
+            background: white;
+            color: black;
+            border: none;
+            padding: 1rem 2rem;
+            font-size: 1.2rem;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 2rem;
+        }
+        h1 {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+            text-align: center;
+        }
+        #success-notif {
+            position: absolute;
+            inset: 0;
+            background: var(--success);
+            color: black;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="canvas"></canvas>
+        
+        <div id="ui-layer">
+            <div id="level-text">LEVEL: 1</div>
+            <div id="instruction-text">DO SOMETHING</div>
+            <div id="timer-container">
+                <div id="timer-bar"></div>
+            </div>
+        </div>
+
+        <div id="success-notif">
+            <h1>YOU FAILED!</h1>
+            <p>Moving to next failure...</p>
+        </div>
+
+        <div id="start-screen" class="screen active">
+            <h1>OPPOSITE</h1>
+            <p>Do the opposite of the instruction!</p>
+            <button class="btn" onclick="startGame()">LEAVE GAME</button>
+        </div>
+
+        <div id="game-over-screen" class="screen">
+            <h1 style="color: var(--danger)">YOU FAILED?</h1>
+            <p id="fail-reason">D</p>
+            <button class="btn" onclick="startGame()">GIVE UP</button>
+        </div>
+
+        <div id="win-screen" class="screen">
+            <h1 style="color: #00ff00">GAME NOT OVER</h1>
+            <p>YOU MANAGED TO FAIL AT EVERYTHING</p>
+            <button class="btn" onclick="resetToFirstLevel()">STAY HERE</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const instructionText = document.getElementById('instruction-text');
+        const levelText = document.getElementById('level-text');
+        const timerBar = document.getElementById('timer-bar');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const winScreen = document.getElementById('win-screen');
+        const successNotif = document.getElementById('success-notif');
+
+        canvas.width = 800;
+        canvas.height = 600;
+
+        let gameState = 'start';
+        let timer = 100;
+        let lastTime = 0;
+        let currentLevelIndex = 0;
+        let floorDropped = false;
+        let curtainY = -600;
+        let airHeat = 0; 
+
+        const player = {
+            x: 50,
+            y: 450,
+            width: 30,
+            height: 30,
+            vx: 0,
+            vy: 0,
+            speed: 5,
+            jumpPower: -12,
+            grounded: false,
+            color: '#00ff00',
+            hasJumped: false,
+            isMoving: false
+        };
+
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        const levels = [
+            {
+                instruction: "GO RIGHT →",
+                timerMax: 4000,
+                platforms: [
+                    { x: 0, y: 550, w: 300, h: 50 },
+                    { x: 500, y: 550, w: 300, h: 50 }
+                ],
+                checkFailure: () => player.x > 400 
+            },
+            {
+                instruction: "WHAT'S IN THE PIT?",
+                timerMax: 4500,
+                platforms: [
+                    { x: 0, y: 550, w: 350, h: 50 },
+                    { x: 450, y: 550, w: 350, h: 50 }
+                ],
+                checkFailure: () => player.y < 500
+            },
+            {
+                instruction: "STAY ON THE HIGH GROUND",
+                timerMax: 5000,
+                platforms: [
+                    { x: 0, y: 400, w: 200, h: 200 },
+                    { x: 600, y: 400, w: 200, h: 200 },
+                    { x: 200, y: 580, w: 400, h: 20 }
+                ],
+                checkFailure: () => player.y < 500
+            },
+            {
+                instruction: "DON'T TOUCH THE LEFT WALL",
+                timerMax: 5000,
+                platforms: [
+                    { x: 0, y: 550, w: 800, h: 50 }
+                ],
+                checkFailure: () => player.x > 50
+            },
+            {
+                instruction: "JUMP AS MUCH AS POSSIBLE!",
+                timerMax: 3500,
+                platforms: [
+                    { x: 0, y: 550, w: 800, h: 50 }
+                ],
+                checkFailure: () => player.hasJumped
+            },
+            {
+                instruction: "DON'T MOVE!",
+                timerMax: 4000,
+                platforms: [
+                    { x: 0, y: 550, w: 800, h: 50 }
+                ],
+                checkFailure: () => !player.isMoving
+            },
+            {
+                instruction: "RUN!",
+                timerMax: 4000, 
+                platforms: [
+                    { x: 0, y: 550, w: 400, h: 50, id: 'floor-left' },
+                    { x: 400, y: 550, w: 400, h: 50, id: 'floor-right' }
+                ],
+                checkFailure: () => !floorDropped,
+                special: (dt) => {
+                    const finalY = player.y - player.height - 5;
+                    const travelDistance = 600 + finalY;
+                    curtainY = -600 + ((100 - timer) / 100) * travelDistance;
+                    if (curtainY > player.y - 120) floorDropped = true;
+                }
+            },
+            {
+                instruction: "AVOID THE FLOOR",
+                timerMax: 6000,
+                platforms: [
+                    { x: 0, y: 150, w: 350, h: 30 },
+                    { x: 450, y: 150, w: 350, h: 30 },
+                    { x: 0, y: 570, w: 800, h: 30, color: '#ff4400' }
+                ],
+                playerStartY: 100,
+                checkFailure: () => player.y < 300 
+            },
+            {
+                instruction: "DONT TOUCH THE GREEN",
+                timerMax: 4000,
+                platforms: [
+                    { x: 0, y: 550, w: 800, h: 50, color: '#00ff00' }
+                ],
+                checkFailure: () => !player.grounded
+            },
+            {
+                instruction: "THE FLOOR IS LAVA",
+                timerMax: 7000,
+                platforms: [
+                    { x: 0, y: 550, w: 800, h: 50, color: '#ff4400' },
+                    { x: 200, y: 450, w: 400, h: 20, color: 'white' }
+                ],
+                // Success = staying on the ground (opposite). Failure = touching the white platform.
+                checkFailure: () => airHeat > 40, 
+                special: (dt) => {
+                    if (!player.grounded || player.y < 500) {
+                        airHeat += 1.5;
+                        player.color = `rgb(${Math.min(255, airHeat * 6)}, 255, 0)`;
+                    } else {
+                        airHeat = Math.max(0, airHeat - 3);
+                        player.color = '#00ff00';
+                    }
+                }
+            }
+        ];
+
+        function startGame() {
+            gameState = 'playing';
+            startScreen.classList.remove('active');
+            gameOverScreen.classList.remove('active');
+            winScreen.classList.remove('active');
+            successNotif.style.display = 'none';
+            resetPlayerPosition();
+            timer = 100;
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resetToFirstLevel() {
+            currentLevelIndex = 0;
+            startGame();
+        }
+
+        function resetPlayerPosition() {
+            const lvl = levels[currentLevelIndex];
+            player.x = 50;
+            player.y = lvl.playerStartY || 400;
+            player.vx = 0;
+            player.vy = 0;
+            player.hasJumped = false;
+            player.isMoving = false;
+            player.color = '#00ff00';
+            floorDropped = false;
+            curtainY = -600;
+            airHeat = 0;
+        }
+
+        function fail() {
+            gameState = 'gameOver';
+            currentLevelIndex = 0; 
+            gameOverScreen.classList.add('active');
+        }
+
+        function showSuccessScreen() {
+            gameState = 'transition';
+            successNotif.style.display = 'flex';
+            setTimeout(() => {
+                successNotif.style.display = 'none';
+                nextLevel();
+            }, 1000);
+        }
+
+        function nextLevel() {
+            currentLevelIndex++;
+            if (currentLevelIndex >= levels.length) {
+                gameState = 'win';
+                winScreen.classList.add('active');
+            } else {
+                gameState = 'playing';
+                resetPlayerPosition();
+                timer = 100;
+                lastTime = performance.now();
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function gameLoop(time) {
+            if (gameState !== 'playing') return;
+            const dt = time - lastTime;
+            lastTime = time;
+            update(dt);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function update(dt) {
+            const currentLevel = levels[currentLevelIndex];
+            player.isMoving = false;
+
+            if (keys['ArrowLeft'] || keys['KeyA']) { player.vx = -player.speed; player.isMoving = true; }
+            else if (keys['ArrowRight'] || keys['KeyD']) { player.vx = player.speed; player.isMoving = true; }
+            else player.vx = 0;
+
+            if ((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && player.grounded) {
+                player.vy = player.jumpPower;
+                player.grounded = false;
+                player.hasJumped = true;
+            }
+
+            player.vy += 0.6; 
+            player.x += player.vx;
+            player.y += player.vy;
+            player.grounded = false;
+
+            if (currentLevel.special) currentLevel.special(dt);
+
+            currentLevel.platforms.forEach(p => {
+                if (currentLevelIndex === 6 && floorDropped && p.id === 'floor-left') return;
+                if (player.x < p.x + p.w && player.x + player.width > p.x &&
+                    player.y < p.y + p.h && player.y + player.height > p.y) {
+                    const overlapX = Math.min(player.x + player.width - p.x, p.x + p.w - player.x);
+                    const overlapY = Math.min(player.y + player.height - p.y, p.y + p.h - player.y);
+                    if (overlapX > overlapY) {
+                        if (player.vy > 0) { player.y = p.y - player.height; player.vy = 0; player.grounded = true; }
+                        else { player.y = p.y + p.h; player.vy = 0; }
+                    } else {
+                        if (player.vx > 0) player.x = p.x - player.width;
+                        else player.x = p.x + p.w;
+                    }
+                }
+            });
+
+            if (player.y > canvas.height) {
+                if (currentLevelIndex === 6 && floorDropped) { showSuccessScreen(); return; }
+                if (currentLevel.instruction === "AVOID THE PIT" || currentLevel.instruction === "AVOID THE FLOOR") showSuccessScreen();
+                else fail();
+            }
+
+            timer -= (dt / currentLevel.timerMax) * 100;
+            timerBar.style.width = `${timer}%`;
+            
+            instructionText.innerText = currentLevel.instruction;
+            levelText.innerText = `LEVEL: ${currentLevelIndex + 1}`;
+
+            if (timer <= 0) {
+                if (currentLevel.checkFailure()) fail(); 
+                else showSuccessScreen();
+            }
+        }
+
+        function draw() {
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            const currentLevel = levels[currentLevelIndex];
+            ctx.fillStyle = '#222';
+            ctx.font = 'bold 200px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(currentLevelIndex + 1, 400, 350);
+
+            if (currentLevelIndex === 9 && (!player.grounded || player.y < 500)) {
+                ctx.fillStyle = `rgba(255, 100, 0, ${airHeat / 100})`;
+                ctx.fillRect(0, 0, canvas.width, 550);
+            }
+
+            currentLevel.platforms.forEach(p => {
+                if (currentLevelIndex === 6 && floorDropped && p.id === 'floor-left') return;
+                ctx.fillStyle = p.color || 'white';
+                ctx.fillRect(p.x, p.y, p.w, p.h);
+            });
+
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(player.x, player.y, player.width, player.height);
+
+            if (currentLevelIndex === 6) {
+                ctx.fillStyle = 'black';
+                ctx.fillRect(0, curtainY, canvas.width, 600);
+                ctx.strokeStyle = 'red';
+                ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.moveTo(0, curtainY + 600); ctx.lineTo(canvas.width, curtainY + 600); ctx.stroke();
+            }
+        }
+    </script>
+</body>
+</html>
